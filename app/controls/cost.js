@@ -199,6 +199,8 @@ function key(step, app, platform) {
 function cost(step, { item, app, platform = process.platform } = {}) {
   const found = [];
   const { action } = step;
+  if (["reg_read", "reg_write", "reg_delete", "drag"].includes(action))
+    return null;
   if (action === "record") found.push("record");
   if (declared.includes(step.effect)) found.push(step.effect);
   if (action === "click" || action === "double_click") {

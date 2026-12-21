@@ -298,7 +298,7 @@ test("LocalVision gives the model one retry when Opensky rejects its steps", asy
   const replies = [
     {
       answer: "",
-      steps: [{ action: "open", effect: "none", text: "YouTube" }],
+      steps: [{ action: "open", effect: "none", text: "chrome.exe" }],
     },
     { answer: "", steps: [{ action: "open", effect: "none", text: "Safari" }] },
     { answer: "Opened", steps: [] },
@@ -344,7 +344,7 @@ test("LocalVision stops after a second rejected batch without acting", async () 
         message: {
           content: JSON.stringify({
             answer: "",
-            steps: [{ action: "open", effect: "none", text: "YouTube" }],
+            steps: [{ action: "open", effect: "none", text: "chrome.exe" }],
           }),
         },
       });
@@ -455,7 +455,7 @@ test("a rejected plan cannot erase the private model's last click", async () => 
   const { client, actions, done, errors } = onDevice([
     { kind: "task" },
     { steps: [step] },
-    { steps: [{ action: "open", text: "unlisted-app", effect: "none" }] },
+    { steps: [{ action: "open", text: "chrome.exe", effect: "none" }] },
     { steps: [step] },
   ]);
   await client.ask("Show the sharing panel");

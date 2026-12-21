@@ -1,6 +1,15 @@
 const { quickCommand, withoutTrailingPunctuation } = require("./languages");
 const { shortcut } = require("./shortcuts");
-const { windowsApps } = require("./windows-apps");
+const {
+  windowsApps,
+  builtinWindowsAppNames,
+  safeWindowsAppName,
+} = require("./windows-apps");
+const {
+  registryActions,
+  registryTypes,
+  validateRegistryStep,
+} = require("./windows-registry");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
 const programs = {
   calendar: ["Calendar", "outlookcal:"],
@@ -52,7 +61,9 @@ function appName(text) {
 }
 // Keep the initial instructions and first-call correction in sync.
 const openHint =
-  "Use open only for listed app and folder names. It cannot search. For an unlisted app, use a clearly identified icon on the current screen or explain the limitation. Never substitute a different app.";
+  process.platform === "win32"
+    ? "Use open for any installed Windows app or folder name (for example chrome, paint, regedit, task manager, powershell, cmd, vscode, edge, word, excel, whatsapp, teams, firefox, discord, or any Start Menu / Store app). Never pass paths, URLs or command arguments."
+    : "Use open only for listed app and folder names. It cannot search. For an unlisted app, use a clearly identified icon on the current screen or explain the limitation. Never substitute a different app.";
 const shortcutHint =
   "Use press for one key or chord such as down, enter, primary+l or primary+c. Modifiers (primary for Cmd or Ctrl, ctrl, alt, shift, meta) cannot be pressed alone.";
 
@@ -190,7 +201,9 @@ function local(input, language, platform = process.platform) {
       (kind !== "app" && folders.includes(name)) ||
       (kind !== "folder" &&
         (Object.hasOwn(programs, name) ||
-          (platform === "win32" && windowsApps.includes(name))))
+          (platform === "win32" &&
+            (windowsApps.includes(name) ||
+              builtinWindowsAppNames.includes(name)))))
     )
       return { action: "open", text: name };
   }
@@ -282,6 +295,7 @@ const actions = [
   "click",
   "double_click",
   "right_click",
+  "drag",
   "scroll",
   "press",
   "type",
@@ -291,6 +305,7 @@ const actions = [
   "copy_region",
   "record",
   "wait",
+  ...registryActions,
 ];
 const { effects } = require("./controls/cost");
 const number = { type: "number", minimum: 0, maximum: 1000 };
@@ -314,13 +329,49 @@ const tool = {
             action: { type: "string", enum: actions },
             x: number,
             y: number,
+            x2: number,
+            y2: number,
             w: number,
             h: number,
+            points: {
+              type: "array",
+              minItems: 2,
+              maxItems: 200,
+              description:
+                "Ordered points ({x, y} in 0..1000) for a freehand drag/draw stroke.",
+              items: {
+                type: "object",
+                required: ["x", "y"],
+                properties: { x: number, y: number },
+              },
+            },
             text: {
               type: "string",
               description:
-                "Literal typing, label, shortcut or app name: " +
-                appNames.join(", "),
+                process.platform === "win32"
+                  ? "Literal typing, label, shortcut or any installed Windows app/folder name (including paint, regedit, task manager, powershell, cmd, etc.): " +
+                    appNames.join(", ")
+                  : "Literal typing, label, shortcut or app name: " +
+                    appNames.join(", "),
+            },
+            key: {
+              type: "string",
+              description:
+                "Windows registry key path for reg_read, reg_write or reg_delete (e.g. HKCU\\Software\\MyApp).",
+            },
+            value: {
+              type: "string",
+              description:
+                "Registry value name. Omit for the whole key (reg_read/reg_delete), or pass empty string for (Default).",
+            },
+            data: {
+              type: "string",
+              description: "Registry value data for reg_write.",
+            },
+            regType: {
+              type: "string",
+              enum: registryTypes,
+              description: "Registry value type for reg_write (default REG_SZ).",
             },
             dy: {
               type: "integer",
@@ -368,9 +419,37 @@ function validate(steps) {
       throw Error("Invalid text");
     if (a === "open") {
       const name = appName(s.text);
-      if (!appNames.includes(name))
-        throw new UnsupportedCommand("Unsupported app", openHint);
+      const allowed =
+        appNames.includes(name) ||
+        (process.platform === "win32" && safeWindowsAppName(name));
+      if (!allowed) throw new UnsupportedCommand("Unsupported app", openHint);
       s.text = name;
+    }
+    if (a === "drag") {
+      const validPt = (pt) =>
+        pt &&
+        Number.isFinite(pt.x) &&
+        pt.x >= 0 &&
+        pt.x <= 1000 &&
+        Number.isFinite(pt.y) &&
+        pt.y >= 0 &&
+        pt.y <= 1000;
+      if (s.points != null) {
+        if (
+          !Array.isArray(s.points) ||
+          s.points.length < 2 ||
+          s.points.length > 200 ||
+          !s.points.every(validPt)
+        )
+          throw new InvalidPosition("Invalid drag points");
+      } else if (![x, y, s.x2, s.y2].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000)) {
+        throw new InvalidPosition("Invalid position");
+      }
+      continue;
+    }
+    if (registryActions.includes(a)) {
+      validateRegistryStep(s);
+      continue;
     }
     if (a === "press") {
       s.text = normalizeShortcut(s.text);

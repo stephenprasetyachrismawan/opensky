@@ -5,6 +5,7 @@ const {
   windowsKeyboard,
   windowsTyping,
   windowsClick,
+  windowsMouseEvent,
   countPresses,
   countStrokes,
   waitForApprovalRelease,
@@ -257,6 +258,49 @@ function windows() {
       const size = events.length / 40;
       if (send(size, events, 40) !== size)
         throw Error("Windows blocked input to this window.");
+    },
+    async drag(points, { button = "left", signal, stepMs = 6 } = {}) {
+      if (!Array.isArray(points) || points.length < 2)
+        throw Error("Drag needs at least two points.");
+      const flag = button === "right" ? 8 : button === "middle" ? 32 : 2;
+      const area = [76, 77, 78, 79].map((index) => metric(index));
+      const emit = (pt, f) => {
+        const buf = windowsMouseEvent(pt, area, f);
+        if (send(1, buf, 40) !== 1)
+          throw Error("Windows blocked input to this window.");
+      };
+      const pause = () =>
+        stepMs > 0 ? new Promise((r) => setTimeout(r, stepMs)) : Promise.resolve();
+      emit(points[0], 0xc001);
+      await pause();
+      let pressed = false;
+      try {
+        emit(points[0], flag);
+        pressed = true;
+        await pause();
+        for (let i = 1; i < points.length; i++) {
+          const from = points[i - 1];
+          const to = points[i];
+          const dist = Math.hypot(to.x - from.x, to.y - from.y);
+          const steps = Math.max(1, Math.min(24, Math.ceil(dist / 8)));
+          for (let j = 1; j <= steps; j++) {
+            signal?.throwIfAborted();
+            const t = j / steps;
+            const pt = {
+              x: Math.round(from.x + (to.x - from.x) * t),
+              y: Math.round(from.y + (to.y - from.y) * t),
+            };
+            emit(pt, 0xc001);
+            await pause();
+          }
+        }
+      } finally {
+        if (pressed) {
+          try {
+            emit(points[points.length - 1], flag * 2);
+          } catch {}
+        }
+      }
     },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
     key: (code, down) => key(code, down),
