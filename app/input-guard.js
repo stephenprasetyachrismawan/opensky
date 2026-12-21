@@ -107,6 +107,17 @@ function windowsClick({ x, y }, [left, top, width, height], flag, count) {
   return events;
 }
 
+function windowsMouseEvent({ x, y }, [left, top, width, height], flag) {
+  const step = (value, size) => Math.ceil((value * 65536) / size);
+  const event = Buffer.alloc(40);
+  if (flag & 0x0001) {
+    event.writeInt32LE(step(x - left, width), 8);
+    event.writeInt32LE(step(y - top, height), 12);
+  }
+  event.writeUInt32LE(flag, 20);
+  return event;
+}
+
 // Counts how often a mouse button went down, whoever asks about it. Windows says
 // once if a button was pressed since the last look, even if it's up again.
 function countPresses(read) {
@@ -277,6 +288,7 @@ module.exports = {
   windowsKeyboard,
   windowsTyping,
   windowsClick,
+  windowsMouseEvent,
   countPresses,
   countStrokes,
   foreground,

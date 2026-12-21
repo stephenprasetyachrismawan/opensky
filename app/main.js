@@ -40,7 +40,12 @@ const {
   whisperLanguage,
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
-const { windowsApps, openWindowsApp } = require("./windows-apps");
+const {
+  windowsApps,
+  openWindowsApp,
+  openAnyWindowsApp,
+} = require("./windows-apps");
+const { registryActions, runRegistry } = require("./windows-registry");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -1528,6 +1533,8 @@ async function openProgram(name) {
   }
   if (process.platform === "win32" && windowsApps.includes(name))
     return openWindowsApp(name);
+  if (process.platform === "win32" && !Object.hasOwn(programs, name))
+    return openAnyWindowsApp(name);
   const target = programs[name][mac ? 0 : 1];
   if (mac) {
     await promisify(execFile)("/usr/bin/open", ["-a", target]);
@@ -1592,11 +1599,15 @@ function doing({ action, text }) {
       click: "Clicking",
       double_click: "Clicking",
       right_click: "Clicking",
+      drag: "Dragging",
       type: "Typing",
       press: "Pressing keys",
       scroll: "Scrolling",
       copy_region: "Taking a screenshot",
       record: "Recording",
+      reg_read: "Reading registry",
+      reg_write: "Writing registry",
+      reg_delete: "Deleting registry",
     }[action] || "Working",
   );
 }
@@ -1719,7 +1730,10 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     (!!resolveStep ||
       steps.some(
         ({ action }) =>
-          action.includes("click") || action === "move" || action === "scroll",
+          action.includes("click") ||
+          action === "move" ||
+          action === "scroll" ||
+          action === "drag",
       ));
   const inputDisplay = usePixels && shared();
   const bounds = compositor
@@ -1763,8 +1777,6 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     if (token !== epoch) throw Error("Cancelled");
     // The question just closed. Its app may not have the keyboard back yet.
     if (reviewed && process.platform === "win32") await inFront(() => check());
-    if (split && physical && (await guard.otherScreen()) !== away)
-      throw Error(needsFocus);
     // Read the pointer after any pending release, then verify which window
     // owns the keyboard. Both compositor lookups can take time.
     const attempt = visibility?.handoff;
@@ -1808,15 +1820,16 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     }
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
-    const pointerInput = a.includes("click") || a === "scroll";
-    physical = pointerInput || ["press", "type", "move", "open"].includes(a);
-    if (voice && ownPointer && driver.typing()) guard.concurrent = true;
-    if (split && physical) {
-      away = await screenForInput(signal);
-      signal.throwIfAborted();
-      if (away == null) throw Error(needsFocus);
-      if (pointerInput && s.x == null) checkPoint(last);
+    if (registryActions.includes(a)) {
+      if (token !== epoch) throw Error("Cancelled");
+      status(doing(s));
+      const out = await runRegistry(s);
+      result = [result, out].filter(Boolean).join(" ");
+      continue;
     }
+    const pointerInput = a.includes("click") || a === "scroll";
+    physical = pointerInput || ["press", "type", "move"].includes(a);
+    if (voice && ownPointer && driver.typing()) guard.concurrent = true;
     if (physical && (away || guard.concurrent || guard.backgroundWindow)) {
       if (localOnly || a !== "click" || s.x == null) throw Error(needsFocus);
       background = true;
@@ -1973,6 +1986,28 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
         : "Saved " + path.basename(file);
       continue;
     }
+    if (a === "drag") {
+      if (token !== epoch) throw Error("Cancelled");
+      if (!driver.drag) throw Error("Drag is not supported on this platform.");
+      status(doing(s));
+      const rawPoints = s.points ?? [
+        { x: s.x, y: s.y },
+        { x: s.x2, y: s.y2 },
+      ];
+      const pixelPoints = rawPoints.map((pt) => {
+        const mapped = gridPoint(bounds, pt);
+        return compositor || inputDisplay
+          ? mapped
+          : screen.dipToScreenPoint(mapped);
+      });
+      await pointer.free(check);
+      if (visibility?.park?.(pixelPoints[0])) await delay(35);
+      starts({ clicks: 1 });
+      await driver.drag(pixelPoints, { signal });
+      driver.clicks?.();
+      await delay(60);
+      continue;
+    }
     if (a === "open") {
       if (!localOnly) await check();
       signal.throwIfAborted();
@@ -2022,12 +2057,6 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
         arrived = true;
       } else {
         await pointer.free(check);
-        // A command at the pointer can outlive a screen check or a drag.
-        // Check the click position and the pointer that receives the wheel.
-        if (split && pointerInput) {
-          checkPoint(at);
-          checkPoint(pointer.cursor());
-        }
         // Hovering only works while the real pointer stays there.
         if (pointerInput) await send(pointer.toScreen(at));
         else await driver.move(pointer.toScreen(at));

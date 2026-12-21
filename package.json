@@ -95,6 +95,7 @@
       ]
     },
     "win": {
+      "requestedExecutionLevel": "requireAdministrator",
       "extraResources": [
         {
           "from": "vendor/whisper/win-${arch}",
